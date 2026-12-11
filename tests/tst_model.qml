@@ -389,4 +389,77 @@ TestCase {
     compare(options.length, 1)
     compare(options[0].value, "")
   }
+
+  function whiteBalanceState(automatic, temperature, temperatureFlags) {
+    return Model.parseState([
+      "DEVICE\t/dev/video2\tUSB Camera\tusb-0000:00:14.0-3 | pci0000:00/usb1/1-3",
+      "  white_balance_automatic 0x0098090c (bool) : default=1 value=" + automatic,
+      "  white_balance_temperature 0x0098091a (int) : min=2800 max=7500 step=10 default=5000 value=" + temperature
+        + " flags=" + (temperatureFlags || "has-min-max")
+    ].join("\n"))
+  }
+
+  function test_camera_key_uses_name_and_bus_not_the_node() {
+    var state = whiteBalanceState("1", "5000")
+    compare(Model.cameraKey(state), "USB Camera @ usb-0000:00:14.0-3")
+    state.device = "/dev/video6"
+    compare(Model.cameraKey(state), "USB Camera @ usb-0000:00:14.0-3")
+  }
+
+  function test_camera_key_falls_back_to_the_sys_path_without_a_bus() {
+    compare(Model.cameraKey({ deviceName: "Capture", deviceDetails: "platform/vivid.0" }), "Capture @ platform/vivid.0")
+    compare(Model.cameraKey({ deviceName: "", deviceDetails: "" }), "")
+  }
+
+  function test_remember_white_balance_saves_a_manual_temperature() {
+    var saved = Model.rememberWhiteBalance({ other: "6500" }, "cam", whiteBalanceState("0", "4650").controls)
+    compare(saved.cam, "4650")
+    compare(saved.other, "6500")
+  }
+
+  function test_remember_white_balance_forgets_the_camera_in_auto() {
+    var saved = Model.rememberWhiteBalance({ cam: "4650", other: "6500" }, "cam", whiteBalanceState("1", "4650", "inactive, has-min-max").controls)
+    verify(!("cam" in saved))
+    compare(saved.other, "6500")
+  }
+
+  function test_remember_white_balance_does_not_mutate_the_saved_map() {
+    var original = { cam: "4650" }
+    Model.rememberWhiteBalance(original, "cam", whiteBalanceState("0", "7000").controls)
+    compare(original.cam, "4650")
+  }
+
+  function test_remember_white_balance_ignores_cameras_without_the_controls() {
+    var saved = Model.rememberWhiteBalance({ cam: "4650" }, "cam", Model.parseState("").controls)
+    compare(saved.cam, "4650")
+    compare(Model.rememberWhiteBalance(null, "", whiteBalanceState("0", "4650").controls), null)
+  }
+
+  function test_saved_white_balance_is_written_back_when_the_camera_is_in_auto() {
+    var writes = Model.savedWhiteBalanceWrites({ cam: "4650" }, "cam", whiteBalanceState("1", "5000", "inactive, has-min-max").controls)
+    compare(writes.length, 2)
+    compare(writes[0].name, "white_balance_automatic")
+    compare(writes[0].value, "0")
+    compare(writes[1].name, "white_balance_temperature")
+    compare(writes[1].value, "4650")
+  }
+
+  function test_saved_white_balance_leaves_a_manual_camera_alone() {
+    compare(Model.savedWhiteBalanceWrites({ cam: "4650" }, "cam", whiteBalanceState("0", "6000").controls).length, 0)
+  }
+
+  function test_saved_white_balance_needs_a_saved_value_and_the_controls() {
+    var auto = whiteBalanceState("1", "5000", "inactive, has-min-max").controls
+    compare(Model.savedWhiteBalanceWrites({}, "cam", auto).length, 0)
+    compare(Model.savedWhiteBalanceWrites({ other: "4650" }, "cam", auto).length, 0)
+    compare(Model.savedWhiteBalanceWrites(null, "cam", auto).length, 0)
+    compare(Model.savedWhiteBalanceWrites({ cam: "4650" }, "cam", Model.parseState("").controls).length, 0)
+  }
+
+  function test_saved_white_balance_is_clamped_to_the_reported_range() {
+    var auto = whiteBalanceState("1", "5000", "inactive, has-min-max").controls
+    compare(Model.savedWhiteBalanceWrites({ cam: "9000" }, "cam", auto)[1].value, "7500")
+    compare(Model.savedWhiteBalanceWrites({ cam: "1000" }, "cam", auto)[1].value, "2800")
+    compare(Model.savedWhiteBalanceWrites({ cam: "abc" }, "cam", auto).length, 0)
+  }
 }

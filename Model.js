@@ -388,6 +388,40 @@ function control(controls, name) {
   return null
 }
 
+function cameraKey(state) {
+  var name = String(state && state.deviceName || "")
+  var location = String(state && state.deviceDetails || "").split(" | ")[0]
+  if (name === "" && location === "") return ""
+  return name + " @ " + location
+}
+
+function rememberWhiteBalance(saved, key, controls) {
+  if (!key) return saved
+  var automatic = control(controls || [], "white_balance_automatic")
+  var temperature = control(controls || [], "white_balance_temperature")
+  if (!automatic || !automatic.hasValue || !temperature || !temperature.hasValue) return saved
+  var next = {}
+  for (var existing in saved || {}) if (existing !== key) next[existing] = saved[existing]
+  if (String(automatic.rawValue) === "0") next[key] = String(temperature.rawValue)
+  return next
+}
+
+function savedWhiteBalanceWrites(saved, key, controls) {
+  if (!saved || !key || !(key in saved)) return []
+  var automatic = control(controls || [], "white_balance_automatic")
+  var temperature = control(controls || [], "white_balance_temperature")
+  if (!automatic || !automatic.hasValue || automatic.readOnly || !temperature || temperature.readOnly) return []
+  if (String(automatic.rawValue) !== "1") return []
+  var value = parseInt(saved[key], 10)
+  if (isNaN(value)) return []
+  if (typeof temperature.minimum === "number") value = Math.max(temperature.minimum, value)
+  if (typeof temperature.maximum === "number") value = Math.min(temperature.maximum, value)
+  return [
+    { name: "white_balance_automatic", value: "0" },
+    { name: "white_balance_temperature", value: String(value) }
+  ]
+}
+
 function optionLabel(control, fallback) {
   if (!control) return fallback
   for (var i = 0; i < control.options.length; i++) {

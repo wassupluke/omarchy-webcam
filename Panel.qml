@@ -29,6 +29,9 @@ Panel {
   property string lastNotice: ""
   property var writeQueue: []
   property var activeWrite: null
+  property string cameraKey: ""
+  property bool whiteBalanceEdited: false
+  property bool whiteBalanceRestorePending: true
 
   readonly property var barIdentity: hostWidget || root
   readonly property bool connected: device !== ""
@@ -42,7 +45,13 @@ Panel {
 
   // One MediaDevices for the whole panel: the preview needs the matched
   // CameraDevice, and so does anything that asks which formats it offers.
-  MediaDevices { id: mediaDevices }
+  MediaDevices {
+    id: mediaDevices
+    onVideoInputsChanged: {
+      root.whiteBalanceRestorePending = true
+      root.refresh()
+    }
+  }
 
   readonly property var previewDevice: {
     var inputs = mediaDevices.videoInputs
@@ -52,6 +61,7 @@ Panel {
     return null
   }
   readonly property var previewFormats: root.previewDevice ? root.previewDevice.videoFormats : []
+  readonly property var savedWhiteBalance: setting("whiteBalance", {}) || {}
   readonly property string previewResolution: String(setting("resolution", "") || "").trim()
   readonly property var previewFormat: Model.pickFormat(root.previewFormats, root.previewResolution)
   readonly property var resolutionChoices: Model.resolutionOptions(root.previewFormats)
@@ -134,11 +144,29 @@ Panel {
     root.device = state.device
     root.deviceName = state.deviceName || state.device || "Webcam"
     root.controls = state.controls
+    root.cameraKey = Model.cameraKey(state)
+    root.applySavedWhiteBalance()
     // Capture cards expose no controls at all -- that is the hardware being a
     // capture card, not a failure, so it must not read as an error.
     root.lastNotice = (root.connected && root.controls.length === 0)
       ? "This device reports no V4L2 controls, which is normal for a capture card. Preview and resolution still work."
       : ""
+  }
+
+  function applySavedWhiteBalance() {
+    if (root.cameraKey === "") return
+    var remembered = root.whiteBalanceEdited
+      ? Model.rememberWhiteBalance(root.savedWhiteBalance, root.cameraKey, root.controls)
+      : root.savedWhiteBalance
+    root.whiteBalanceEdited = false
+    if (JSON.stringify(remembered) !== JSON.stringify(root.savedWhiteBalance))
+      root.persistSettings({ whiteBalance: remembered })
+    if (root.whiteBalanceRestorePending) {
+      root.whiteBalanceRestorePending = false
+      Model.savedWhiteBalanceWrites(root.savedWhiteBalance, root.cameraKey, root.controls).forEach(function(write) {
+        root.queueWrite(write.name, write.value, false)
+      })
+    }
   }
 
   function updateValue(name, value) {
@@ -181,6 +209,8 @@ Panel {
       var message = String(errorText || "").trim()
       root.lastError = message !== "" ? message : "Could not apply the webcam setting."
       root.refreshDevices()
+    } else if (root.activeWrite && /^white_balance_(automatic|temperature)$/.test(root.activeWrite.name)) {
+      root.whiteBalanceEdited = true
     }
     root.activeWrite = null
     if (root.writeQueue.length > 0) root.startNextWrite()
